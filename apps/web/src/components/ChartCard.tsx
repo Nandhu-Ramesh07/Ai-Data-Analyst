@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { Bar, BarChart, CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 
 import type { Chart } from "../api/client";
 import { useCssVars } from "../hooks/useCssVars";
@@ -24,7 +24,8 @@ export default function ChartCard({ chart }: { chart: Chart }) {
       const values = chart.data.rows.map((row) => Number(row[0])).filter(Number.isFinite);
       return histogram(values);
     }
-    return chart.data.rows.slice(0, 20).map((row) => ({ label: String(row[0]), value: Number(row[1]) }));
+    // Line charts show a full time series; bar charts stay readable at 20 categories
+    return chart.data.rows.slice(0, chart.type === "line" ? 200 : 20).map((row) => ({ label: String(row[0]), value: Number(row[1]) }));
   }, [chart]);
 
   const tick = { fill: colors["--muted"], fontSize: 11 };
@@ -35,6 +36,27 @@ export default function ChartCard({ chart }: { chart: Chart }) {
       <p className="text-xs text-muted">{chart.type === "histogram" ? `Frequency of ${chart.x}` : `${chart.y} by ${chart.x}`}</p>
       <div className="mt-4 h-64">
         <ResponsiveContainer width="100%" height="100%">
+          {chart.type === "line" ? (
+            <LineChart data={data} margin={{ top: 4, right: 8, bottom: 0, left: -12 }}>
+            <CartesianGrid vertical={false} stroke={colors["--line"]} />
+            <XAxis dataKey="label" tick={tick} tickLine={false} axisLine={{ stroke: colors["--line-strong"] }} interval="preserveStartEnd" minTickGap={12} />
+            <YAxis tick={tick} tickLine={false} axisLine={false} tickFormatter={(value: number) => formatNumber(value, 1)} width={56} />
+            <Tooltip
+              cursor={{ stroke: colors["--line-strong"] }}
+              formatter={(value: number) => [formatNumber(value, 3), chart.type === "histogram" ? "Count" : chart.y ?? "Value"]}
+              contentStyle={{
+                background: colors["--surface"],
+                border: `1px solid ${colors["--line-strong"]}`,
+                borderRadius: 10,
+                fontSize: 12,
+                color: colors["--fg"],
+                boxShadow: "0 12px 32px -12px rgb(0 0 0 / 0.3)",
+              }}
+              labelStyle={{ color: colors["--muted"], marginBottom: 2 }}
+            />
+            <Line type="monotone" dataKey="value" stroke={colors["--accent"]} strokeWidth={2} dot={data.length <= 40} animationDuration={600} />
+            </LineChart>
+          ) : (
           <BarChart data={data} margin={{ top: 4, right: 4, bottom: 0, left: -12 }} barCategoryGap={chart.type === "histogram" ? 1 : "20%"}>
             <CartesianGrid vertical={false} stroke={colors["--line"]} />
             <XAxis dataKey="label" tick={tick} tickLine={false} axisLine={{ stroke: colors["--line-strong"] }} interval="preserveStartEnd" minTickGap={12} />
@@ -54,6 +76,7 @@ export default function ChartCard({ chart }: { chart: Chart }) {
             />
             <Bar dataKey="value" fill={colors["--accent"]} radius={[4, 4, 0, 0]} maxBarSize={48} animationDuration={600} />
           </BarChart>
+          )}
         </ResponsiveContainer>
       </div>
     </div>

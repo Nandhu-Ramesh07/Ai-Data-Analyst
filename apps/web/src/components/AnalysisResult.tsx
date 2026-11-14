@@ -1,5 +1,5 @@
 import { lazy, Suspense, type ReactNode } from "react";
-import { BarChart3, Calculator, Database, FileText, FlaskConical, ScanSearch, ShieldAlert, Sparkles } from "lucide-react";
+import { BarChart3, Calculator, ChevronRight, Database, FileText, FlaskConical, Info, MessageSquareText, ScanSearch, ShieldAlert, Sparkles } from "lucide-react";
 
 import type { AnalysisResult as Result } from "../api/client";
 import { formatNumber } from "../lib/format";
@@ -17,6 +17,7 @@ const METHODS: Record<string, { label: string; icon: ReactNode }> = {
   visualization: { label: "Visualization", icon: <BarChart3 className="size-3" /> },
   profile: { label: "Dataset profile", icon: <ScanSearch className="size-3" /> },
   report: { label: "Report", icon: <FileText className="size-3" /> },
+  answer: { label: "Answer", icon: <MessageSquareText className="size-3" /> },
 };
 
 const TEST_NAMES: Record<string, string> = {
@@ -41,8 +42,28 @@ export default function AnalysisResult({ result }: { result: Result }) {
     | undefined;
   const hasTest = statistics && typeof statistics.p_value === "number";
 
+  const hasContent = hasTest || result.anomalies || result.notice || result.sql || (result.chart && result.chart.type !== "table") || result.tables.length > 0;
+  if (!hasContent) return null;
+
   return (
     <div className="mt-4 space-y-4">
+      {result.notice && (
+        <div className="flex items-start gap-2 rounded-lg bg-warning-soft px-3 py-2 text-xs text-fg/80">
+          <Info className="mt-px size-3.5 shrink-0 text-warning" />
+          {result.notice}
+        </div>
+      )}
+
+      {result.sql && (
+        <details className="group/sql rounded-xl bg-surface-2/60 ring-1 ring-line">
+          <summary className="flex cursor-pointer list-none items-center gap-1.5 px-3 py-2 text-xs font-medium text-muted select-none hover:text-fg [&::-webkit-details-marker]:hidden">
+            <ChevronRight className="size-3.5 transition group-open/sql:rotate-90" />
+            <Database className="size-3" /> Query used
+          </summary>
+          <pre className="overflow-x-auto border-t border-line px-3 py-2.5 font-mono text-xs leading-relaxed whitespace-pre-wrap text-fg/90">{result.sql}</pre>
+        </details>
+      )}
+
       {hasTest && (
         <div className="rounded-xl bg-surface-2 p-4 ring-1 ring-line">
           <div className="flex flex-wrap items-center justify-between gap-2">

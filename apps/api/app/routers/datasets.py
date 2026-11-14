@@ -1,7 +1,7 @@
 from pathlib import Path
 import uuid
 
-from fastapi import APIRouter, HTTPException, UploadFile
+from fastapi import APIRouter, HTTPException, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
@@ -15,6 +15,7 @@ from app.services.reports import build_report
 from app.store import add_dataset, add_message, create_conversation, get_dataset, get_messages, list_conversations
 
 router = APIRouter(prefix="/datasets")
+UNUSABLE_MODEL_STATES = {"offline", "not_installed", "pulling"}
 workflow = build_workflow()
 
 
@@ -92,12 +93,17 @@ def conversation_messages(dataset_id: str, conversation_id: str):
 
 
 @router.post("/{dataset_id}/chat")
-async def chat_with_dataset(dataset_id: str, body: ChatRequest):
+async def chat_with_dataset(dataset_id: str, body: ChatRequest, request: Request):
     entry = require_dataset(dataset_id)
     question = body.question.strip()
+    history = get_messages(body.conversation_id) if body.conversation_id else []
     conversation_id = body.conversation_id or create_conversation(dataset_id, question[:80])["id"]
+    llm = getattr(request.app.state, "llm", None)
+    # Skip the model when it cannot answer at all; transient failures fall back inside the graph
+    usable = llm is not None and llm.state not in UNUSABLE_MODEL_STATES
+    agent = getattr(request.app.state, "agent", None) if usable else None
     try:
-        state = await run_in_threadpool(workflow.invoke, {"question": question, "df": entry["df"], "profile": entry["profile"]})
+        state = await run_in_threadpool(workflow.invoke, {"question": question, "df": entry["df"], "profile": entry["profile"], "agent": agent, "history": history})
         payload = to_native({"conversation_id": conversation_id, "method": state["method"], **state["result"]})
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error))

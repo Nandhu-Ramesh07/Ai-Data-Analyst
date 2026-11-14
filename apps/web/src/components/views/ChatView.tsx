@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { AlertCircle, ArrowUp, BarChart3, Check, Copy, FlaskConical, RotateCcw, ScanSearch, ShieldAlert, Sparkles } from "lucide-react";
+import { AlertCircle, ArrowUp, BarChart3, Check, Copy, FlaskConical, Loader2, RotateCcw, ScanSearch, ShieldAlert, Sparkles } from "lucide-react";
 
 import type { AnalysisResult, Dataset } from "../../api/client";
 import type { ModelController } from "../../hooks/useModelStatus";
@@ -111,6 +111,7 @@ export default function ChatView({ dataset, messages, sending, onSend, model, on
                     key={item.title}
                     type="button"
                     onClick={() => onSend(item.prompt)}
+                    disabled={sending}
                     className="group flex items-start gap-3 rounded-xl bg-surface p-3.5 ring-1 ring-line shadow-soft transition hover:-translate-y-0.5 hover:ring-accent/40 hover:shadow-card"
                   >
                     <span className="mt-0.5 text-muted transition group-hover:text-accent">{item.icon}</span>
@@ -135,15 +136,15 @@ export default function ChatView({ dataset, messages, sending, onSend, model, on
 
       <div className="shrink-0 bg-gradient-to-t from-bg via-bg to-transparent px-4 pt-2 pb-4 sm:px-6">
         <form onSubmit={submit} className="mx-auto w-full max-w-3xl">
-          <div className="rounded-2xl bg-surface p-2 ring-1 ring-line-strong shadow-card transition focus-within:ring-2 focus-within:ring-accent/60">
+          <div className="rounded-2xl bg-surface p-2 ring-1 ring-line-strong shadow-card">
             <textarea
               ref={inputRef}
               rows={1}
               value={draft}
               onChange={(event) => onDraft(event.target.value)}
               onKeyDown={onKeyDown}
-              placeholder="Ask a question about your data…"
-              className="block max-h-[180px] w-full resize-none bg-transparent px-2.5 py-2 text-[15px] outline-none placeholder:text-subtle"
+              placeholder={sending ? "Working on your question…" : "Ask a question about your data…"}
+              className="block max-h-[180px] w-full resize-none border-0 bg-transparent px-2.5 py-2 text-[15px] shadow-none outline-none ring-0 placeholder:text-subtle focus:outline-none focus:ring-0 focus-visible:outline-none"
             />
             <div className="flex items-center justify-between gap-2 px-1 pt-1">
               <button type="button" onClick={onOpenModel} className="inline-flex items-center gap-2 rounded-lg px-2 py-1 text-xs text-muted transition hover:bg-surface-2 hover:text-fg">
@@ -157,11 +158,14 @@ export default function ChatView({ dataset, messages, sending, onSend, model, on
                 </span>
                 <button
                   type="submit"
-                  aria-label="Send"
+                  aria-label={sending ? "Working" : "Send"}
                   disabled={sending || !draft.trim()}
-                  className="flex size-8 items-center justify-center rounded-lg bg-accent text-accent-fg transition hover:bg-accent-hover disabled:bg-surface-3 disabled:text-subtle"
+                  className={cn(
+                    "flex size-8 items-center justify-center rounded-lg transition",
+                    sending ? "bg-accent-soft text-accent" : "bg-accent text-accent-fg hover:bg-accent-hover disabled:bg-surface-3 disabled:text-subtle",
+                  )}
                 >
-                  <ArrowUp className="size-4" strokeWidth={2.5} />
+                  {sending ? <Loader2 className="size-4 animate-spin" /> : <ArrowUp className="size-4" strokeWidth={2.5} />}
                 </button>
               </div>
             </div>
@@ -238,23 +242,42 @@ function Message({ message, onRetry }: { message: ChatMessage; onRetry?: () => v
   );
 }
 
+const THINKING_STEPS = ["Reading your question", "Planning the analysis", "Crunching the numbers", "Writing the answer"];
+
 function Thinking({ elapsed }: { elapsed: number }) {
+  // The request is a single call, so steps advance on a timer as a progress cue
+  const step = elapsed < 3 ? 0 : elapsed < 8 ? 1 : elapsed < 14 ? 2 : 3;
   return (
-    <div className="flex gap-3 animate-fade-up">
+    <div className="flex gap-3 animate-fade-up" role="status" aria-live="polite">
       <div className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-accent to-[#a78bfa] text-white">
-        <Sparkles className="size-3.5 animate-pulse" />
+        <Loader2 className="size-3.5 animate-spin" />
       </div>
-      <div className="flex-1 space-y-2.5 pt-1">
-        <div className="flex items-center gap-2 text-sm text-muted">
+      <div className="min-w-0 flex-1 rounded-xl bg-surface px-4 py-3 ring-1 ring-line shadow-soft">
+        <div className="flex items-center gap-2 text-sm font-medium">
           <span className="flex gap-1">
             {[0, 1, 2].map((dot) => (
               <span key={dot} className="size-1.5 rounded-full bg-accent animate-breathe" style={{ animationDelay: `${dot * 160}ms` }} />
             ))}
           </span>
-          Analyzing your data{elapsed > 0 && <span className="tabular-nums text-subtle">· {elapsed}s</span>}
+          {THINKING_STEPS[step]}…
+          <span className="ml-auto tabular-nums text-xs font-normal text-subtle">{elapsed}s</span>
         </div>
-        <div className={cn("shimmer h-3 w-3/4 rounded")} />
-        <div className="shimmer h-3 w-1/2 rounded" />
+        <div className="relative mt-3 h-1 overflow-hidden rounded-full bg-surface-3 progress-indeterminate" />
+        <ol className="mt-3 space-y-1.5">
+          {THINKING_STEPS.map((label, index) => (
+            <li key={label} className={cn("flex items-center gap-2 text-xs transition", index < step ? "text-muted" : index === step ? "text-fg" : "text-subtle")}>
+              {index < step ? (
+                <Check className="size-3 text-success" />
+              ) : index === step ? (
+                <Loader2 className="size-3 animate-spin text-accent" />
+              ) : (
+                <span className="size-3 rounded-full ring-1 ring-line-strong ring-inset" />
+              )}
+              {label}
+            </li>
+          ))}
+        </ol>
+        {elapsed >= 25 && <p className="mt-3 text-xs text-subtle">Local models can take a minute, especially on the first question while the model loads.</p>}
       </div>
     </div>
   );

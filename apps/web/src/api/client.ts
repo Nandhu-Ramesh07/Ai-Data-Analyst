@@ -20,7 +20,7 @@ export interface Profile {
 }
 
 export interface Chart {
-  type: "bar" | "histogram" | "table";
+  type: "bar" | "line" | "histogram" | "table";
   title: string;
   x?: string;
   y?: string;
@@ -36,6 +36,12 @@ export interface AnalysisResult {
   profile?: Profile;
   statistics?: Record<string, unknown>;
   anomalies?: { count: number; method: string; threshold?: string };
+  /** Read-only SQL the answer was computed with, when a query ran */
+  sql?: string;
+  /** "llm" when the model planned the analysis, "heuristic" for keyword routing */
+  planner?: "llm" | "heuristic";
+  /** Shown when the answer had to fall back (e.g. the model is offline) */
+  notice?: string;
 }
 
 export interface Conversation { id: string; dataset_id: string; title: string; created_at?: string }
