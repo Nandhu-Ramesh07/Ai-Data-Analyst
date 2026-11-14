@@ -1,5 +1,5 @@
 import pandas as pd
-from typing import TypedDict
+from typing import Any, NotRequired, TypedDict
 
 
 class AgentState(TypedDict):
@@ -8,3 +8,9 @@ class AgentState(TypedDict):
     profile: dict
     method: str
     result: dict
+    # Optional LLM planner/narrator; None means keyword routing only
+    agent: NotRequired[Any]
+    history: NotRequired[list[dict]]
+    plan: NotRequired[dict | None]
+    planner: NotRequired[str]
+    notice: NotRequired[str | None]

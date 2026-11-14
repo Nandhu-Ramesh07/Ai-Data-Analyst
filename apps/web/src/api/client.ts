@@ -20,7 +20,7 @@ export interface Profile {
 }
 
 export interface Chart {
-  type: "bar" | "histogram" | "table";
+  type: "bar" | "line" | "histogram" | "table";
   title: string;
   x?: string;
   y?: string;
@@ -36,6 +36,12 @@ export interface AnalysisResult {
   profile?: Profile;
   statistics?: Record<string, unknown>;
   anomalies?: { count: number; method: string; threshold?: string };
+  /** Read-only SQL the answer was computed with, when a query ran */
+  sql?: string;
+  /** "llm" when the model planned the analysis, "heuristic" for keyword routing */
+  planner?: "llm" | "heuristic" | "instant";
+  /** Shown when the answer had to fall back (e.g. the model is offline) */
+  notice?: string;
 }
 
 export interface Conversation { id: string; dataset_id: string; title: string; created_at?: string }
@@ -51,8 +57,50 @@ export interface Dataset {
 
 export interface Health {
   model: string;
-  // null while the model is still warming up
+  state: ModelState;
+  // null while the model is still connecting / loading
   model_ready: boolean | null;
+}
+
+export type ModelState =
+  | "idle"
+  | "connecting"
+  | "offline"
+  | "not_installed"
+  | "pulling"
+  | "loading"
+  | "ready"
+  | "error";
+
+export interface InstalledModel {
+  name: string;
+  size: number | null;
+  parameter_size: string | null;
+  quantization: string | null;
+  family: string | null;
+  digest?: string | null;
+}
+
+export interface LoadedModel {
+  name: string;
+  size: number | null;
+  size_vram: number | null;
+  expires_at: string | null;
+}
+
+export interface ModelStatus {
+  state: ModelState;
+  model: string;
+  host: string;
+  message: string;
+  /** 0..1 while downloading, otherwise null */
+  progress: number | null;
+  elapsed_seconds: number | null;
+  /** null when not probed (a background job owns the connection) */
+  service_online: boolean | null;
+  installed_models: InstalledModel[];
+  loaded: LoadedModel | null;
+  updated_at: number;
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -78,6 +126,30 @@ export function getHealth(): Promise<Health> {
   return request<Health>("/health");
 }
 
+export function getModelStatus(): Promise<ModelStatus> {
+  return request<ModelStatus>("/llm/status");
+}
+
+function postJson<T>(path: string, body?: unknown): Promise<T> {
+  return request<T>(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body ?? {}),
+  });
+}
+
+export function connectModel(model?: string, pullIfMissing = false): Promise<ModelStatus> {
+  return postJson("/llm/connect", { model, pull_if_missing: pullIfMissing });
+}
+
+export function pullModel(model?: string): Promise<ModelStatus> {
+  return postJson("/llm/pull", { model });
+}
+
+export function disconnectModel(): Promise<ModelStatus> {
+  return postJson("/llm/disconnect");
+}
+
 export function uploadDataset(file: File): Promise<Dataset> {
   const form = new FormData();
   form.append("file", file);
@@ -100,9 +172,14 @@ export async function askQuestion(id: string, question: string, conversationId?:
 export async function downloadReport(id: string, conversationId?: string): Promise<void> {
   const response = await fetch(`/api/datasets/${id}/reports${conversationId ? `?conversation_id=${encodeURIComponent(conversationId)}` : ""}`, { method: "POST" });
   if (!response.ok) throw new Error("Could not generate report");
+  const disposition = response.headers.get("Content-Disposition") ?? "";
+  const filename = /filename="([^"]+)"/.exec(disposition)?.[1] ?? "analysis-report.pdf";
   const url = URL.createObjectURL(await response.blob());
   const link = document.createElement("a");
-  link.href = url; link.download = "analysis-report.pdf"; link.click(); URL.revokeObjectURL(url);
+  link.href = url;
+  link.download = filename;
+  link.click();
+  URL.revokeObjectURL(url);
 }
 
 export function getConversations(datasetId: string): Promise<Conversation[]> {
