@@ -47,6 +47,7 @@ Pick exactly one intent:
 - "profile": data quality overview (missing values, duplicates, column types).
 - "report": the user wants a PDF / written report.
 - "answer": the question can be answered from the schema alone (what columns exist, what the dataset is about, meaning of a column) or is not about the data. Put the full reply in "answer".
+  - If the question is unrelated to the dataset (greetings, general knowledge, chit-chat, other topics), keep "answer" to one or two short sentences: reply briefly, then offer to help with this dataset. No lists, headings or long explanations.
 
 SQL rules (intent "query"):
 - DuckDB dialect. The only table is named dataset. Use a single SELECT (WITH ... SELECT is allowed). Never modify data and never read files.
