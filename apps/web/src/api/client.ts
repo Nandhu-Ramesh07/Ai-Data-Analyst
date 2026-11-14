@@ -39,7 +39,7 @@ export interface AnalysisResult {
   /** Read-only SQL the answer was computed with, when a query ran */
   sql?: string;
   /** "llm" when the model planned the analysis, "heuristic" for keyword routing */
-  planner?: "llm" | "heuristic";
+  planner?: "llm" | "heuristic" | "instant";
   /** Shown when the answer had to fall back (e.g. the model is offline) */
   notice?: string;
 }

@@ -76,6 +76,22 @@ def test_planner_failure_falls_back_to_keywords():
     assert "keyword" in state["result"]["notice"]
 
 
+@pytest.mark.parametrize("question", ["hi", "Hello!", "good morning", "thanks a lot", "How are you?"])
+def test_small_talk_answers_instantly_without_llm(question):
+    agent = FakeAgent([], fail_plan=True)  # any LLM call would raise
+    state = ask(question, agent)
+    assert state["method"] == "answer"
+    assert state["result"]["planner"] == "instant"
+    assert state["result"]["message"]
+    assert "notice" not in state["result"]
+
+
+def test_data_question_with_greeting_still_uses_llm():
+    agent = FakeAgent([plan(intent="answer", answer="product, region, sales")])
+    state = ask("hi, which columns exist?", agent)
+    assert state["result"]["planner"] == "llm"
+
+
 def test_answer_intent_skips_computation():
     state = ask("What columns?", FakeAgent([plan(intent="answer", answer="product, region, sales")]))
     assert state["result"]["message"] == "product, region, sales"

@@ -25,8 +25,32 @@ def _method_for(plan: dict) -> str:
     return INTENT_METHOD[plan["intent"]]
 
 
+HELP_HINT = "Ask me about this dataset, for example totals by a column, top values, trends, outliers or a data quality profile."
+SMALL_TALK = [
+    (re.compile(r"^(hi+|hello+|hey+|hiya|yo|greetings|good (morning|afternoon|evening|day))( there| all| everyone)?$"), f"Hi! {HELP_HINT}"),
+    (re.compile(r"^(thanks|thank you|thank u|thx|ty|cheers|great|awesome|nice|cool|perfect|ok(ay)?|got it)( so much| a lot| very much)?$"), "You're welcome! Anything else you'd like to know about this dataset?"),
+    (re.compile(r"^(bye|goodbye|see you|see ya|good night)$"), "Goodbye! Come back anytime to explore your data."),
+    (re.compile(r"^(how are you|how are you doing|how's it going|what's up|sup)$"), f"Doing well, thanks! {HELP_HINT}"),
+    (re.compile(r"^(who are you|what are you|what can you do|help)$"), f"I'm your AI data analyst. {HELP_HINT}"),
+]
+
+
+def small_talk_reply(question: str) -> str | None:
+    """Instant canned replies for greetings and pleasantries, so they skip the LLM entirely."""
+    text = re.sub(r"[^\w\s']", " ", question.lower())
+    text = re.sub(r"\s+", " ", text).strip()
+    for pattern, reply in SMALL_TALK:
+        if pattern.match(text):
+            return reply
+    return None
+
+
 def route(state):
     question, df, agent = state["question"], state["df"], state.get("agent")
+    reply = small_talk_reply(question)
+    if reply:
+        plan = {"intent": "answer", "sql": "", "chart_type": "none", "x": "", "y": "", "columns": [], "test": "none", "answer": reply}
+        return {"method": "answer", "plan": plan, "planner": "instant", "notice": None}
     if agent is not None and "```sql" not in question.lower():
         try:
             plan = agent.plan(question, df, state.get("history"))
