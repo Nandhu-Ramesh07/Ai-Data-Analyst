@@ -11,3 +11,6 @@ develop-eggs/
 node_modules/
 apps/web/dist/
 *.tsbuildinfo
+
+# Local uploads and SQLite database
+data/

@@ -1,32 +1,43 @@
-import { useRef, useState, type DragEvent } from "react";
+import { forwardRef, useImperativeHandle, useRef, useState, type DragEvent } from "react";
+import { FileSpreadsheet, Loader2, UploadCloud } from "lucide-react";
+
+import { cn } from "../lib/format";
+
+const ACCEPTED = [".csv", ".xlsx", ".parquet"];
+
+export interface FileUploadHandle {
+  open: () => void;
+}
 
 interface FileUploadProps {
   onFile: (file: File) => void;
   uploading: boolean;
   error: string | null;
+  /** "hero" renders the large drop zone; "hidden" only exposes the picker */
+  variant?: "hero" | "hidden";
 }
-
-const ACCEPTED = [".csv", ".xlsx"];
 
 function isAccepted(file: File) {
   const name = file.name.toLowerCase();
   return ACCEPTED.some((ext) => name.endsWith(ext));
 }
 
-export default function FileUpload({ onFile, uploading, error }: FileUploadProps) {
+const FileUpload = forwardRef<FileUploadHandle, FileUploadProps>(function FileUpload({ onFile, uploading, error, variant = "hero" }, ref) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
+  const [pending, setPending] = useState<string | null>(null);
+
+  useImperativeHandle(ref, () => ({ open: () => inputRef.current?.click() }));
 
   function handle(file: File | undefined) {
     if (!file) return;
-
     if (!isAccepted(file)) {
-      setLocalError("Only CSV or Excel (.xlsx) files are supported.");
+      setLocalError("Unsupported file type. Use CSV, Excel (.xlsx) or Parquet.");
       return;
     }
-
     setLocalError(null);
+    setPending(file.name);
     onFile(file);
   }
 
@@ -36,6 +47,21 @@ export default function FileUpload({ onFile, uploading, error }: FileUploadProps
     handle(event.dataTransfer.files[0]);
   }
 
+  const input = (
+    <input
+      ref={inputRef}
+      type="file"
+      accept={ACCEPTED.join(",")}
+      className="hidden"
+      onChange={(event) => {
+        handle(event.target.files?.[0]);
+        event.target.value = "";
+      }}
+    />
+  );
+
+  if (variant === "hidden") return input;
+
   const shownError = localError ?? error;
 
   return (
@@ -43,42 +69,52 @@ export default function FileUpload({ onFile, uploading, error }: FileUploadProps
       <button
         type="button"
         onClick={() => inputRef.current?.click()}
-        onDragOver={(e) => {
-          e.preventDefault();
+        onDragOver={(event) => {
+          event.preventDefault();
           setDragging(true);
         }}
         onDragLeave={() => setDragging(false)}
         onDrop={onDrop}
         disabled={uploading}
-        className={`flex w-full flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed px-6 py-8 text-center transition ${
-          dragging
-            ? "border-indigo-500 bg-indigo-50 dark:bg-indigo-950"
-            : "border-slate-300 bg-white hover:border-indigo-400 dark:border-slate-700 dark:bg-slate-900"
-        } disabled:cursor-wait disabled:opacity-60`}
+        className={cn(
+          "group relative flex w-full flex-col items-center justify-center gap-4 overflow-hidden rounded-2xl border border-dashed px-6 py-12 text-center transition-all duration-200",
+          dragging ? "scale-[1.01] border-accent bg-accent-soft" : "border-line-strong bg-surface hover:border-accent/50 hover:bg-surface-2/60",
+          "disabled:cursor-wait",
+        )}
       >
-        <span className="text-2xl" aria-hidden>
-          {uploading ? "⏳" : "📁"}
-        </span>
-        <span className="font-medium">
-          {uploading ? "Uploading…" : "Drop a CSV or Excel file here, or click to browse"}
-        </span>
-        <span className="text-sm text-slate-500">Supported: .csv, .xlsx</span>
+        <div
+          className={cn(
+            "flex size-14 items-center justify-center rounded-2xl bg-surface ring-1 ring-line shadow-card transition-transform duration-200",
+            dragging ? "scale-110 text-accent" : "text-muted group-hover:-translate-y-0.5 group-hover:text-accent",
+          )}
+        >
+          {uploading ? <Loader2 className="size-6 animate-spin text-accent" /> : <UploadCloud className="size-6" />}
+        </div>
+        <div>
+          <p className="text-[15px] font-semibold tracking-tight">
+            {uploading ? `Profiling ${pending ?? "dataset"}…` : dragging ? "Release to upload" : "Drop your dataset here"}
+          </p>
+          <p className="mt-1 text-sm text-muted">
+            {uploading ? "Reading rows, inferring types and checking quality" : (
+              <>
+                or <span className="font-medium text-accent">browse files</span> · up to 100 MB
+              </>
+            )}
+          </p>
+        </div>
+        <div className="flex gap-1.5">
+          {["CSV", "XLSX", "PARQUET"].map((format) => (
+            <span key={format} className="inline-flex items-center gap-1 rounded-md bg-surface-2 px-2 py-1 text-[11px] font-medium text-muted ring-1 ring-line">
+              <FileSpreadsheet className="size-3" />
+              {format}
+            </span>
+          ))}
+        </div>
       </button>
-
-      <input
-        ref={inputRef}
-        type="file"
-        accept={ACCEPTED.join(",")}
-        className="hidden"
-        onChange={(e) => {
-          handle(e.target.files?.[0]);
-          e.target.value = "";
-        }}
-      />
-
-      {shownError && (
-        <p className="mt-2 text-sm text-rose-600 dark:text-rose-400">{shownError}</p>
-      )}
+      {input}
+      {shownError && <p className="mt-3 rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger">{shownError}</p>}
     </div>
   );
-}
+});
+
+export default FileUpload;

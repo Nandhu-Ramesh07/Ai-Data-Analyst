@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
   askQuestion,
@@ -6,22 +6,34 @@ import {
   getConversationMessages,
   getConversations,
   getDataset,
-  getHealth,
   uploadDataset,
-  type Dataset,
   type Conversation,
-  type Health,
-  type Table,
+  type Dataset,
+  type ModelState,
+  type ModelStatus,
 } from "./api/client";
-import ChatPanel, { type ChatMessage } from "./components/ChatPanel";
-import ColumnLists from "./components/ColumnLists";
-import DataTable from "./components/DataTable";
-import FileUpload from "./components/FileUpload";
-import Section from "./components/Section";
-import StatusSidebar from "./components/StatusSidebar";
-import SummaryCards from "./components/SummaryCards";
+import FileUpload, { type FileUploadHandle } from "./components/FileUpload";
+import ModelPanel from "./components/model/ModelPanel";
+import Sidebar, { type View } from "./components/Sidebar";
+import { ToastViewport, useToasts } from "./components/Toasts";
+import Topbar from "./components/Topbar";
+import ChatView, { type ChatMessage } from "./components/views/ChatView";
+import DataView from "./components/views/DataView";
+import OverviewView from "./components/views/OverviewView";
+import QualityView from "./components/views/QualityView";
+import WelcomeView from "./components/views/WelcomeView";
+import { Skeleton } from "./components/ui";
+import { useModelStatus } from "./hooks/useModelStatus";
+import { useTheme } from "./hooks/useTheme";
 
 const DATASET_KEY = "ai-data-analyst:dataset-id";
+
+const TITLES: Record<View, string> = {
+  overview: "Overview",
+  chat: "Ask AI",
+  data: "Data explorer",
+  quality: "Data quality",
+};
 
 function readStoredId(): string | null {
   try {
@@ -41,180 +53,194 @@ function storeId(id: string | null) {
 }
 
 export default function App() {
-  const [health, setHealth] = useState<Health | null>(null);
-  const [apiOnline, setApiOnline] = useState(true);
+  const { theme, cycle } = useTheme();
+  const { toasts, push, dismiss } = useToasts();
+
+  const onModelTransition = useCallback(
+    (from: ModelState | null, to: ModelStatus) => {
+      if (from === null) return; // initial load, not a change
+      if (to.state === "ready") push({ tone: "success", title: "Model ready", description: `${to.model} is loaded and ready.` });
+      else if (to.state === "offline") push({ tone: "error", title: "AI service offline", description: "Ollama is not reachable." });
+      else if (to.state === "error") push({ tone: "error", title: "Model error", description: to.message });
+      else if (to.state === "not_installed") push({ tone: "info", title: "Model not installed", description: `Download ${to.model} to continue.` });
+    },
+    [push],
+  );
+  const model = useModelStatus(onModelTransition);
+
   const [dataset, setDataset] = useState<Dataset | null>(null);
+  const [restoring, setRestoring] = useState(() => !!readStoredId());
+  const [view, setView] = useState<View>("overview");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const [reporting, setReporting] = useState(false);
   const [conversationId, setConversationId] = useState<string | undefined>();
   const [conversations, setConversations] = useState<Conversation[]>([]);
-
-  // Poll health until the model warmup has finished (or the API comes back)
-  useEffect(() => {
-    let cancelled = false;
-    let timer: number | undefined;
-
-    async function poll() {
-      try {
-        const result = await getHealth();
-        if (cancelled) return;
-
-        setHealth(result);
-        setApiOnline(true);
-
-        if (result.model_ready !== null) return;
-      } catch {
-        if (cancelled) return;
-        setApiOnline(false);
-      }
-
-      timer = window.setTimeout(poll, 3000);
-    }
-
-    poll();
-
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, []);
+  const [modelPanel, setModelPanel] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const uploadRef = useRef<FileUploadHandle>(null);
 
   // Restore the dataset after a page refresh
   useEffect(() => {
     const id = readStoredId();
     if (!id) return;
-
     getDataset(id)
       .then(setDataset)
-      .catch(() => storeId(null));
+      .catch(() => storeId(null))
+      .finally(() => setRestoring(false));
   }, []);
-
-  async function handleFile(file: File) {
-    setUploading(true);
-    setUploadError(null);
-
-    try {
-      const result = await uploadDataset(file);
-      setDataset(result);
-      setMessages([]);
-      setConversationId(undefined);
-      setConversations([]);
-      storeId(result.id);
-    } catch (error) {
-      setUploadError(`Dataset Error: ${(error as Error).message}`);
-    } finally {
-      setUploading(false);
-    }
-  }
 
   useEffect(() => {
     if (!dataset) return;
     getConversations(dataset.id).then(setConversations).catch(() => setConversations([]));
   }, [dataset?.id]);
 
-  async function selectConversation(id: string) {
-    if (!dataset || !id) { setConversationId(undefined); setMessages([]); return; }
-    const restored = await getConversationMessages(dataset.id, id);
-    setConversationId(id);
-    setMessages(restored.map((message) => ({ role: message.role, content: message.content, result: message.result })));
+  async function handleFile(file: File) {
+    setUploading(true);
+    setUploadError(null);
+    try {
+      const result = await uploadDataset(file);
+      setDataset(result);
+      setMessages([]);
+      setConversationId(undefined);
+      setConversations([]);
+      setView("overview");
+      storeId(result.id);
+      push({ tone: "success", title: "Dataset ready", description: `${result.filename} · ${result.profile.rows.toLocaleString()} rows profiled` });
+    } catch (error) {
+      const message = (error as Error).message;
+      setUploadError(message);
+      push({ tone: "error", title: "Upload failed", description: message });
+    } finally {
+      setUploading(false);
+    }
+  }
+
+  async function selectConversation(id: string | undefined) {
+    if (!dataset || !id) {
+      setConversationId(undefined);
+      setMessages([]);
+      return;
+    }
+    try {
+      const restored = await getConversationMessages(dataset.id, id);
+      setConversationId(id);
+      setMessages(restored.map((message) => ({ role: message.role, content: message.content, result: message.result })));
+    } catch (error) {
+      push({ tone: "error", title: "Could not open conversation", description: (error as Error).message });
+    }
   }
 
   async function handleSend(question: string) {
-    if (!dataset) return;
-
+    if (!dataset || sending) return;
+    setView("chat");
     setMessages((prev) => [...prev, { role: "user", content: question }]);
     setSending(true);
-
     try {
       const result = await askQuestion(dataset.id, question, conversationId);
       setConversationId(result.conversation_id);
       getConversations(dataset.id).then(setConversations).catch(() => undefined);
       setMessages((prev) => [...prev, { role: "assistant", content: result.message, result }]);
     } catch (error) {
-      setMessages((prev) => [...prev, { role: "error", content: (error as Error).message }]);
+      setMessages((prev) => [...prev, { role: "error", content: (error as Error).message, question }]);
     } finally {
       setSending(false);
     }
   }
 
-  const missingTable = useMemo<Table | null>(() => {
-    if (!dataset) return null;
+  async function handleReport() {
+    if (!dataset) return;
+    setReporting(true);
+    try {
+      await downloadReport(dataset.id, conversationId);
+      push({ tone: "success", title: "Report downloaded", description: conversationId ? "Includes this conversation." : "Dataset profile report." });
+    } catch (error) {
+      push({ tone: "error", title: "Report failed", description: (error as Error).message });
+    } finally {
+      setReporting(false);
+    }
+  }
 
-    const { missing_values, missing_percentages } = dataset.profile;
-
-    const rows = Object.keys(missing_values)
-      .map((column) => [column, missing_values[column], missing_percentages[column] ?? 0] as const)
-      .sort((a, b) => b[2] - a[2])
-      .map((row) => [...row]);
-
-    return { columns: ["Column", "Missing Count", "Missing %"], rows };
-  }, [dataset]);
-
-  const dtypeTable = useMemo<Table | null>(() => {
-    if (!dataset) return null;
-
-    return {
-      columns: ["Column", "Data Type"],
-      rows: Object.entries(dataset.profile.dtypes),
-    };
-  }, [dataset]);
+  const activeView: View = dataset ? view : "overview";
 
   return (
-    <div className="flex min-h-screen flex-col lg:flex-row">
-      <StatusSidebar health={health} apiOnline={apiOnline} filename={dataset?.filename ?? null} />
+    <div className="flex h-full overflow-hidden">
+      <Sidebar
+        view={activeView}
+        onView={setView}
+        hasDataset={!!dataset}
+        filename={dataset?.filename ?? null}
+        conversations={conversations}
+        conversationId={conversationId}
+        onSelectConversation={selectConversation}
+        onUpload={() => uploadRef.current?.open()}
+        model={model}
+        onOpenModel={() => setModelPanel(true)}
+        open={sidebarOpen}
+        onClose={() => setSidebarOpen(false)}
+      />
 
-      <main className="mx-auto flex w-full max-w-6xl flex-col gap-6 p-4 sm:p-8">
-        <header>
-          <h1 className="text-3xl font-bold">📊 AI Data Analyst</h1>
-          <p className="mt-1 text-slate-500">Upload a dataset and ask questions using AI.</p>
-        </header>
+      <div className="flex min-w-0 flex-1 flex-col">
+        <Topbar
+          title={dataset ? TITLES[activeView] : "Get started"}
+          dataset={dataset}
+          model={model}
+          onOpenModel={() => setModelPanel(true)}
+          onMenu={() => setSidebarOpen(true)}
+          onReport={handleReport}
+          reporting={reporting}
+          theme={theme}
+          onTheme={cycle}
+        />
 
-        <FileUpload onFile={handleFile} uploading={uploading} error={uploadError} />
-
-        {dataset && missingTable && dtypeTable ? (
-          <>
-            <Section title="Ask Your Data" icon="💬">
-              <div className="mb-3 flex flex-wrap justify-between gap-2"><select value={conversationId ?? ""} onChange={(event) => selectConversation(event.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm dark:bg-slate-900"><option value="">New conversation</option>{conversations.map((conversation) => <option value={conversation.id} key={conversation.id}>{conversation.title}</option>)}</select><button onClick={() => downloadReport(dataset.id, conversationId).catch((error) => setUploadError(error.message))} className="rounded-lg bg-slate-800 px-3 py-2 text-sm font-medium text-white">Download PDF report</button></div>
-              <ChatPanel messages={messages} sending={sending} onSend={handleSend} />
-            </Section>
-
-            <Section title="Dataset Summary" icon="📌">
-              <SummaryCards profile={dataset.profile} />
-              {dataset.profile.quality_warnings && dataset.profile.quality_warnings.length > 0 && <ul className="mt-4 list-disc pl-5 text-sm text-amber-700 dark:text-amber-300">{dataset.profile.quality_warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul>}
-            </Section>
-
-            <Section title="Dataset Preview" icon="👀">
-              <DataTable table={dataset.preview} />
-            </Section>
-
-            {dataset.numeric_stats && (
-              <Section title="Numerical Statistics" icon="📈">
-                <DataTable table={dataset.numeric_stats} />
-              </Section>
-            )}
-
-            <Section title="Column Information" icon="📋">
-              <ColumnLists profile={dataset.profile} />
-            </Section>
-
-            <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
-              <Section title="Missing Values" icon="🧹">
-                <DataTable table={missingTable} />
-              </Section>
-
-              <Section title="Data Types" icon="🔍">
-                <DataTable table={dtypeTable} />
-              </Section>
-            </div>
-          </>
+        {dataset && activeView === "chat" ? (
+          <main className="min-h-0 flex-1">
+            <ChatView
+              dataset={dataset}
+              messages={messages}
+              sending={sending}
+              onSend={handleSend}
+              model={model}
+              onOpenModel={() => setModelPanel(true)}
+              draft={draft}
+              onDraft={setDraft}
+            />
+          </main>
         ) : (
-          <div className="rounded-xl bg-sky-50 px-5 py-4 text-sky-800 ring-1 ring-sky-200 dark:bg-sky-950 dark:text-sky-200 dark:ring-sky-900">
-            👆 Upload a CSV or Excel file to begin analysis.
-          </div>
+          <main className="min-h-0 flex-1 overflow-y-auto">
+            {restoring ? (
+              <div className="mx-auto max-w-6xl space-y-4 px-4 py-8 sm:px-8">
+                <Skeleton className="h-8 w-64" />
+                <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+                  {[0, 1, 2, 3].map((item) => <Skeleton key={item} className="h-28 rounded-2xl" />)}
+                </div>
+                <Skeleton className="h-72 rounded-2xl" />
+              </div>
+            ) : !dataset ? (
+              <WelcomeView onFile={handleFile} uploading={uploading} error={uploadError} />
+            ) : (
+              <div className="mx-auto max-w-6xl px-4 py-8 sm:px-8">
+                {activeView === "overview" && (
+                  <OverviewView
+                    dataset={dataset}
+                    onAsk={(question) => (question ? handleSend(question) : setView("chat"))}
+                    onViewData={() => setView("data")}
+                  />
+                )}
+                {activeView === "data" && <DataView dataset={dataset} />}
+                {activeView === "quality" && <QualityView dataset={dataset} />}
+              </div>
+            )}
+          </main>
         )}
-      </main>
+      </div>
+
+      <FileUpload ref={uploadRef} variant="hidden" onFile={handleFile} uploading={uploading} error={null} />
+      <ModelPanel open={modelPanel} onClose={() => setModelPanel(false)} controller={model} />
+      <ToastViewport toasts={toasts} onDismiss={dismiss} />
     </div>
   );
 }

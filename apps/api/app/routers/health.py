@@ -7,10 +7,11 @@ router = APIRouter()
 @router.get("/health")
 def health(request: Request):
 
-    agent = request.app.state.agent
+    llm = request.app.state.llm
 
     return {
-        "model": agent.model,
-        # None while the warmup is still running
-        "model_ready": request.app.state.model_ready
+        "model": llm.model,
+        "state": llm.state,
+        # None while the model is still connecting / loading
+        "model_ready": None if llm.busy else llm.ready,
     }

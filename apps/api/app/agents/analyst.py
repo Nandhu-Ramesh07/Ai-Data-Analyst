@@ -2,13 +2,15 @@ import re
 
 from ollama import chat
 
+from app.config import OLLAMA_MODEL
+
 
 THINK_PATTERN = re.compile(r"<think>.*?</think>", re.DOTALL)
 
 
 class DataAnalystAgent:
 
-    def __init__(self, model="qwen3.5:9b"):
+    def __init__(self, model=OLLAMA_MODEL):
         self.model = model
 
     def warmup(self):
